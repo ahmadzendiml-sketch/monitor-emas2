@@ -30,11 +30,28 @@ def parse_price_to_float(price_str):
 async def fetch_usd_idr_price():
     url = "https://www.google.com/finance/quote/USD-IDR"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,id;q=0.8",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Sec-Ch-Ua": '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"Windows"',
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-User": "?1",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    cookies = {
+        "CONSENT": "YES+cb.20231127-04-p0.en+FX+410",
+        "SOCS": "CAISHAgBEhJnd3NfMjAyMzExMjctMF9SQzEaAmVuIAEaBgiA_LiqBg",
     }
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(url, headers=headers)
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+            response = await client.get(url, headers=headers, cookies=cookies)
             response.raise_for_status()
             soup = BeautifulSoup(response.text, "html.parser")
             price_div = soup.find("div", class_="YMlKec fxKbKc")
@@ -42,6 +59,44 @@ async def fetch_usd_idr_price():
                 return price_div.text.strip()
     except Exception as e:
         print("Error fetching USD/IDR price:", e)
+    return None
+
+async def fetch_usd_idr_price_alternative():
+    url = "https://www.xe.com/currencyconverter/convert/?Amount=1&From=USD&To=IDR"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+            response = await client.get(url, headers=headers)
+            response.raise_for_status()
+            soup = BeautifulSoup(response.text, "html.parser")
+            result = soup.find("p", class_="sc-294d8168-1")
+            if result:
+                text = result.get_text()
+                import re
+                match = re.search(r'([\d,]+\.\d+)', text)
+                if match:
+                    return match.group(1)
+    except Exception as e:
+        print("Error fetching USD/IDR from XE:", e)
+    return None
+
+async def fetch_usd_idr_price_exchangerate():
+    url = "https://open.er-api.com/v6/latest/USD"
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+            data = response.json()
+            if data.get("result") == "success":
+                idr_rate = data.get("rates", {}).get("IDR")
+                if idr_rate:
+                    return f"{idr_rate:,.2f}"
+    except Exception as e:
+        print("Error fetching USD/IDR from ExchangeRate API:", e)
     return None
 
 async def api_loop():
@@ -85,6 +140,10 @@ async def usd_idr_loop():
     while True:
         try:
             price_str = await fetch_usd_idr_price()
+            if not price_str:
+                price_str = await fetch_usd_idr_price_exchangerate()
+            if not price_str:
+                price_str = await fetch_usd_idr_price_alternative()
             if price_str:
                 price_float = parse_price_to_float(price_str)
                 if price_float is not None:
@@ -169,7 +228,6 @@ html = """
         #usdIdrRealtime {
             width: 248px;
             border: 1px solid #ccc;
-            # border-radius: 6px;
             padding: 10px;
             height: 370px;
             overflow-y: auto;
@@ -283,7 +341,7 @@ html = """
         </div>
 
         <div>
-            <h3>Harga USD/IDR Google Finance</h3>
+            <h3>Harga USD/IDR Realtime</h3>
             <div id="usdIdrRealtime" style="margin-top:0; padding-top:2px;">
             <p>Harga saat ini: <span id="currentPrice" style="color: red; font-weight: bold;">Loading...</span></p>
             <h4>Harga Terakhir:</h4>
